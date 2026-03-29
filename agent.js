@@ -1,18 +1,7 @@
-/*
- * 🌐 WHATSAPP SCHOLAR AGENT V6 — MULTI-PROVIDER FAILOVER ARCHITECTURE
- * 
- * LLM Fallback:  Groq → Gemini → OpenRouter → Cohere → Cerebras → Mistral → Together
- * Image Failover: Hugging Face → fal.ai → Fireworks → Stability AI
- * Research:       Semantic Scholar → OpenAlex → arXiv → DuckDuckGo
- * 
- * npm install @langchain/google-genai @langchain/openai @langchain/cohere @langchain/mistralai --legacy-peer-deps
- */
-
 const { ChatGroq } = require("@langchain/groq");
 const { ChatGoogleGenerativeAI } = require("@langchain/google-genai");
 const { ChatOpenAI } = require("@langchain/openai");
 const { ChatCohere } = require("@langchain/cohere");
-
 const { createReactAgent } = require("@langchain/langgraph/prebuilt");
 const { DynamicStructuredTool } = require("@langchain/core/tools");
 const { DuckDuckGoSearch } = require("@langchain/community/tools/duckduckgo_search");
@@ -25,11 +14,7 @@ const axios = require("axios");
 require('dotenv').config();
 
 async function initializeAgent() {
-    // ════════════════════════════════════════════════════════════════════════
-    // SECTION 1: DEFINE ALL CUSTOM AGENT TOOLS
-    // ════════════════════════════════════════════════════════════════════════
 
-    // Tool 1: General Web Search (DuckDuckGo) — 5s timeout
     const searchTool = new DynamicStructuredTool({
         name: "general_knowledge_search",
         description: "Use this tool for general knowledge, everyday facts, or finding news.",
@@ -46,7 +31,6 @@ async function initializeAgent() {
         }
     });
 
-    // Tool 2: Academic Research Engine (5-paper minimum, 3-source fallback)
     const researchTool = new DynamicStructuredTool({
         name: "academic_research_search",
         description: "Always use this tool when the user asks for academic papers, research, scientific studies, or journal articles. Returns minimum 5 papers from verified academic sources.",
@@ -56,7 +40,6 @@ async function initializeAgent() {
         func: async ({ query }) => {
             let papers = [];
 
-            // ── Source 1: Semantic Scholar ─────────────────────────────────
             try {
                 const res = await axios.get(
                     `https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(query)}&limit=5&fields=title,authors,year,abstract,url`,
@@ -67,10 +50,7 @@ async function initializeAgent() {
                         const authors = p.authors ? p.authors.map(a => a.name).join(", ") : "Unknown";
                         const summary = p.abstract ? p.abstract.substring(0, 150) + "..." : "Abstract not available.";
                         papers.push({
-                            title: p.title,
-                            authors,
-                            year: p.year || "N/A",
-                            summary,
+                            title: p.title, authors, year: p.year || "N/A", summary,
                             url: p.url || "No link available"
                         });
                     });
@@ -79,7 +59,6 @@ async function initializeAgent() {
                 console.log("[Research] Semantic Scholar failed:", err.message);
             }
 
-            // ── Source 2: OpenAlex (if we need more papers) ───────────────
             if (papers.length < 5) {
                 try {
                     const res = await axios.get(
@@ -92,7 +71,6 @@ async function initializeAgent() {
                             const title = w.title || "Untitled";
                             const year = w.publication_year || "N/A";
                             const url = w.doi ? `https://doi.org/${w.doi.replace('https://doi.org/', '')}` : (w.id || "No link");
-                            // Avoid duplicates
                             if (!papers.find(p => p.title.toLowerCase() === title.toLowerCase())) {
                                 papers.push({ title, authors, year, summary: "See full paper at link.", url });
                             }
@@ -103,7 +81,6 @@ async function initializeAgent() {
                 }
             }
 
-            // ── Source 3: arXiv Search (if still need more) ───────────────
             if (papers.length < 5) {
                 try {
                     const res = await axios.get(
@@ -126,7 +103,6 @@ async function initializeAgent() {
                 }
             }
 
-            // ── Source 4: DuckDuckGo fallback ─────────────────────────────
             if (papers.length < 3) {
                 try {
                     const ddg = new DuckDuckGoSearch({ maxResults: 5 });
@@ -145,7 +121,6 @@ async function initializeAgent() {
                 return "All academic databases (Semantic Scholar, OpenAlex, arXiv) are currently unavailable. Please try again in a few minutes.";
             }
 
-            // Format output
             let result = `📚 *Academic Research Results (${papers.length} papers found):*\n\n`;
             papers.forEach((p, i) => {
                 result += `*${i + 1}. ${p.title}*\n`;
@@ -158,7 +133,6 @@ async function initializeAgent() {
         }
     });
 
-    // Tool 3: NU London Search
     const nuLondonSearchTool = new DynamicStructuredTool({
         name: "nu_london_search",
         description: "Always use this tool to answer specific questions about Northeastern University London policies, degree structures, courses, directories, and email contacts.",
@@ -172,7 +146,6 @@ async function initializeAgent() {
                 if (!res || res.length < 10) throw new Error("No NU London specific answers found.");
                 return res;
             } catch (err) {
-                console.log("NU London strict search failed. Falling back to general search.");
                 try {
                     const fallback = new DuckDuckGoSearch({ maxResults: 3 });
                     const searchPromise = fallback.invoke(`Northeastern University London ${query}`);
@@ -185,7 +158,6 @@ async function initializeAgent() {
         }
     });
 
-    // Tool 4: Image Generation (4-Provider Failover Engine)
     const imageTool = new DynamicStructuredTool({
         name: "generate_image",
         description: "Always use this tool when the user asks you to generate, create, or render an image or picture.",
@@ -195,18 +167,13 @@ async function initializeAgent() {
         func: async ({ prompt }) => {
             const result = await generateImage(prompt);
             if (result.success) {
-                // Return only a tiny marker — actual base64 lives in the shared buffer
                 return `__IMAGE_READY__\nImage generated successfully using ${result.provider}!`;
             } else {
-                // All providers failed — return visual specification
                 return result.spec;
             }
         }
     });
 
-    // Tool 5: London Events — imported from scraper.js
-
-    // Tool 6: Time Manager
     const timeTool = new DynamicStructuredTool({
         name: "get_current_time",
         description: "Always use this tool when the user asks for the current date, time, or day of the week.",
@@ -217,7 +184,6 @@ async function initializeAgent() {
         }
     });
 
-    // Tool 7: GitHub & Tech News Fetcher
     const githubNewsTool = new DynamicStructuredTool({
         name: "fetch_github_news",
         description: "Always use this tool when the user asks for Live Tech News, Software Engineering news, or to search GitHub repositories.",
@@ -250,7 +216,6 @@ async function initializeAgent() {
         }
     });
 
-    // Tool 8: Live Weather API (London)
     const weatherTool = new DynamicStructuredTool({
         name: "get_weather",
         description: "Always use this tool when the user asks for the current weather.",
@@ -268,7 +233,6 @@ async function initializeAgent() {
         }
     });
 
-    // Tool 9: Global Opportunity Scanner
     const opportunityTool = new DynamicStructuredTool({
         name: "search_opportunities",
         description: "Use this tool when the user asks about scholarships, internships, competitions, fellowships, or career opportunities for students.",
@@ -282,10 +246,6 @@ async function initializeAgent() {
     });
 
     const tools = [searchTool, researchTool, nuLondonSearchTool, imageTool, eventsTool, timeTool, githubNewsTool, weatherTool, opportunityTool];
-
-    // ════════════════════════════════════════════════════════════════════════
-    // SECTION 2: 7-LAYER LLM FALLBACK CHAIN
-    // ════════════════════════════════════════════════════════════════════════
 
     const groqPrimary = new ChatGroq({
         model: "llama-3.3-70b-versatile", temperature: 0.5,
@@ -326,7 +286,6 @@ async function initializeAgent() {
         configuration: { baseURL: "https://api.together.xyz/v1" }, maxRetries: 1,
     });
 
-    // Bind tools then chain
     const groqBound = groqPrimary.bindTools(tools);
     const geminiBound = geminiBackup.bindTools(tools);
     const openRouterBound = openRouterBackup.bindTools(tools);
@@ -338,10 +297,6 @@ async function initializeAgent() {
     const llmWithFallbacks = groqBound.withFallbacks({
         fallbacks: [geminiBound, openRouterBound, cohereBound, cerebrasBound, mistralBound, togetherBound]
     });
-
-    // ════════════════════════════════════════════════════════════════════════
-    // SECTION 3: LANGGRAPH REACT AGENT + BUILDER DIRECTIVE SYSTEM PROMPT
-    // ════════════════════════════════════════════════════════════════════════
 
     const llmAdapter = Object.create(Object.getPrototypeOf(llmWithFallbacks));
     Object.assign(llmAdapter, llmWithFallbacks);
